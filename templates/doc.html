@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card">
+  <h2>{{ doc.title }}</h2>
+  <p class="help">Version <span id="version-label">v{{ doc.version }}</span> &middot;
+  last saved {{ doc.updated_at }} by {{ doc.updated_by }} &middot;
+  <span id="poll-status">polling every 2 seconds…</span></p>
+  <div id="conflict" class="flash error" style="display: none;"></div>
+  <form method="post" action="{{ url_for('save', doc_id=doc.id) }}" id="edit-form">
+    <input type="hidden" name="base_version" id="base_version" value="{{ doc.version }}">
+    <div class="form-row">
+      <div class="field">
+        <label for="author">Your name</label>
+        <input type="text" id="author" name="author" value="you">
+      </div>
+    </div>
+    <div class="field" style="margin-top: 10px;">
+      <label for="content">Content</label>
+      <textarea id="content" name="content" rows="18">{{ doc.content }}</textarea>
+    </div>
+    <div class="btn-row" style="margin-top: 12px;">
+      <button class="btn" type="submit">Save</button>
+      <button class="btn secondary" type="button" id="save-live">Save without reload</button>
+      <a class="btn secondary" href="{{ url_for('index') }}">Back to documents</a>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Rename</h2>
+  <form method="post" action="{{ url_for('rename', doc_id=doc.id) }}">
+    <div class="form-row">
+      <div class="field">
+        <label for="title">Title</label>
+        <input type="text" id="title" name="title" value="{{ doc.title }}" required>
+      </div>
+    </div>
+    <button class="btn secondary" type="submit" style="margin-top: 12px;">Rename</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Version history</h2>
+  {% if history %}
+  <table>
+    <thead><tr><th>Version</th><th>Saved at</th><th>By</th><th>Words</th></tr></thead>
+    <tbody>
+      {% for h in history %}
+      <tr><td><span class="badge gray">v{{ h.version }}</span></td><td>{{ h.updated_at }}</td><td>{{ h.updated_by }}</td><td class="num">{{ h.content.split() | length }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">No earlier versions yet — the first save creates one.</p>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var docId = {{ doc.id }};
+  var area = document.getElementById('content');
+  var baseInput = document.getElementById('base_version');
+  var versionLabel = document.getElementById('version-label');
+  var pollStatus = document.getElementById('poll-status');
+  var conflictBox = document.getElementById('conflict');
+  var authorInput = document.getElementById('author');
+  var localVersion = {{ doc.version }};
+  var typing = false;
+
+  area.addEventListener('input', function () { typing = true; });
+
+  function poll() {
+    fetch('/api/doc/' + docId)
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.error) { pollStatus.textContent = data.error; return; }
+        if (data.version > localVersion) {
+          if (!typing || area.value !== data.content) {
+            area.value = data.content;
+            typing = false;
+          }
+          localVersion = data.version;
+          baseInput.value = data.version;
+          versionLabel.textContent = 'v' + data.version;
+          pollStatus.textContent = 'updated to v' + data.version +
+            ' by ' + data.updated_by + ' at ' + data.updated_at;
+        } else {
+          pollStatus.textContent = 'up to date (v' + localVersion +
+            ') — polling every 2 seconds…';
+        }
+      })
+      .catch(function () {
+        pollStatus.textContent = 'could not reach server — retrying…';
+      });
+  }
+  setInterval(poll, 2000);
+
+  document.getElementById('save-live').addEventListener('click', function () {
+    fetch('/api/save/' + docId, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: area.value,
+        author: authorInput.value,
+        base_version: localVersion
+      })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          conflictBox.style.display = 'block';
+          conflictBox.textContent = res.data.error || 'Save failed.';
+          return;
+        }
+        conflictBox.style.display = 'none';
+        localVersion = res.data.version;
+        baseInput.value = res.data.version;
+        versionLabel.textContent = 'v' + res.data.version;
+        typing = false;
+        pollStatus.textContent = 'saved as v' + res.data.version;
+      });
+  });
+})();
+</script>
+{% endblock %}
